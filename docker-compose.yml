@@ -1,0 +1,54 @@
+# SBC Research Platform - local development stack.
+# Usage: cp .env.example .env && docker compose up --build
+
+name: sbc
+
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sbc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sbc_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-sbc}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - sbc-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sbc} -d ${POSTGRES_DB:-sbc}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    build: ./backend
+    environment:
+      SBC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-sbc}:${POSTGRES_PASSWORD:-sbc_dev_password}@db:5432/${POSTGRES_DB:-sbc}
+      SBC_LOG_FORMAT: json
+    command: ["sh", "-c", "alembic upgrade head && sbc seed-data-sources"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: ./backend
+    environment:
+      SBC_ENVIRONMENT: ${SBC_ENVIRONMENT:-development}
+      SBC_DEBUG: ${SBC_DEBUG:-false}
+      SBC_LOG_FORMAT: ${SBC_LOG_FORMAT:-json}
+      SBC_LOG_LEVEL: ${SBC_LOG_LEVEL:-INFO}
+      SBC_CORS_ORIGINS: ${SBC_CORS_ORIGINS:-["http://localhost:5173"]}
+      SBC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-sbc}:${POSTGRES_PASSWORD:-sbc_dev_password}@db:5432/${POSTGRES_DB:-sbc}
+      SBC_SENSITIVE_COORDINATE_GRID_DEGREES: ${SBC_SENSITIVE_COORDINATE_GRID_DEGREES:-0.1}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  sbc-pgdata:
